@@ -61,5 +61,6 @@ jobs:
           same "maximized with two clicks" "0 0 1000 700 " "$(at)"
           wait $dress
           printf '%s\n' "taken" "maximized true" "given back" | diff - "$RUNNER_TEMP/said"
-          sleep .3
-          xprop -id "$window" _NET_FRAME_EXTENTS | grep -v '= 0, 0, 0, 0'
+          sleep .5
+          xprop -id "$window" _NET_FRAME_EXTENTS _MOTIF_WM_HINTS _NET_WM_STATE; cat "$RUNNER_TEMP/said"
+          xprop -id "$window" _NET_FRAME_EXTENTS | grep -vq '= 0, 0, 0, 0'
