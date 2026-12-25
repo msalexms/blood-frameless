@@ -309,15 +309,16 @@ fn win_is_maximized(window: u64) -> bool needs { FrameSys } {
 /// A window whose title bar the program draws.
 pub struct Frame {
     priv window: u64
-    priv x: Option<X>
+    /// One on Linux: what an `Option` has can only be changed in a copy.
+    priv x: Vec<X>
 }
 
 /// Takes the title bar away from `window`: on Windows an `HWND` of the calling thread, on Linux the
 /// number of an X11 window. `None` when the system refuses, and with Wayland: leave the bar of the
 /// system there, and don't draw yours.
 pub fn Frame.take(window: u64) -> Option<Frame> needs { FrameSys } {
-    if std.os.target() is .Windows { return if win_take(window) { .Some(Frame { window, x: .None }) } else { .None } }
-    match x_take(window) { .Some(x) => .Some(Frame { window, x: .Some(move x) }), .None => .None }
+    if std.os.target() is .Windows { return if win_take(window) { .Some(Frame { window, x: [] }) } else { .None } }
+    match x_take(window) { .Some(x) => .Some(Frame { window, x: [move x] }), .None => .None }
 }
 
 /// Which parts of the first `height` pixels act as a title bar: they move the window, maximize it
@@ -326,44 +327,44 @@ pub fn Frame.take(window: u64) -> Option<Frame> needs { FrameSys } {
 /// after the first `MAX_SPANS` are left out.
 pub fn Frame.caption(mut f: Frame, height: i32, spans: [(i32, i32)]) needs { FrameSys } {
     win_caption(f.window, height, spans)
-    if f.x is .Some(x) {
-        x.height = height
-        x.spans = spans.to_vec()
-        x_place(x)
+    for i in 0..f.x.len() {
+        f.x[i].height = height
+        f.x[i].spans = spans.to_vec()
+        x_place(f.x[i])
     }
 }
 
 /// How many pixels of each edge resize the window on Linux: 6 until it is told. Windows works it out.
 pub fn Frame.edges(mut f: Frame, pixels: i32) needs { FrameSys } {
-    if f.x is .Some(x) {
-        x.edge = pixels
-        x_place(x)
+    for i in 0..f.x.len() {
+        f.x[i].edge = pixels
+        x_place(f.x[i])
     }
 }
 
 /// On Linux, does what was asked for with the mouse; call it often, as in each turn of the program's
 /// loop. On Windows the system does it by itself.
-pub fn Frame.turn(mut f: Frame) needs { FrameSys } { if f.x is .Some(x) { x_turn(mut x) } }
+pub fn Frame.turn(mut f: Frame) needs { FrameSys } { for i in 0..f.x.len() { x_turn(mut f.x[i]) } }
 
 /// Sends the window to the task bar.
 pub fn Frame.minimize(f: Frame) needs { FrameSys } {
     win_minimize(f.window)
-    if f.x is .Some(x) { x_minimize(x) }
+    for x in f.x { x_minimize(x) }
 }
 
 /// Maximizes the window, or puts it back as it was.
 pub fn Frame.toggle_maximized(f: Frame) needs { FrameSys } {
     win_toggle_maximized(f.window)
-    if f.x is .Some(x) { x_toggle(x) }
+    for x in f.x { x_toggle(x) }
 }
 
 /// On Linux, as of the last `turn`.
 pub fn Frame.is_maximized(f: Frame) -> bool needs { FrameSys } {
-    if f.x is .Some(x) { x.maximized } else { win_is_maximized(f.window) }
+    if f.x.len() > 0 { f.x[0].maximized } else { win_is_maximized(f.window) }
 }
 
 /// Gives the window its title bar back. Call it too when the window is gone: on Linux it ends the
 /// connection to the X server.
 pub fn Frame.give_back(move f: Frame) needs { FrameSys } {
-    if f.x is .Some(x) { x_give_back(x) } else { win_give_back(f.window) }
+    if f.x.len() > 0 { x_give_back(f.x[0]) } else { win_give_back(f.window) }
 }
