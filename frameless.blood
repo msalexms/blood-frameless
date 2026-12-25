@@ -1,6 +1,6 @@
 /// Windows without the title bar of the system, for programs that draw their own at the top. The
-/// window keeps all the rest: its shadow, its edges to resize it, its snapping and its animations.
-/// `take` a window once, and tell with `caption` which parts of the top move it.
+/// window keeps all the rest: its edges to resize it, its snapping and, on Windows, its shadow and
+/// its animations. `Frame.take` a window once, and tell with `caption` which parts of the top move it.
 namespace frameless
 
 const WM_NCDESTROY: u32 = 0x0082
@@ -31,7 +31,7 @@ pub const MAX_SPANS: u64 = 8
 @repr(C)
 struct Rect { left: i32, top: i32, right: i32, bottom: i32 }
 
-/// What is asked of the system on Windows. Elsewhere it has nothing.
+/// What is asked of the system: Windows, or the X server on Linux.
 pub extern service FrameSys {
     @target(os = "windows")
     @c_symbol("blood_frameless_proc")
@@ -65,6 +65,58 @@ pub extern service FrameSys {
     priv fn zoomed(window: u64) -> i32 = "IsZoomed";
     @target(os = "windows")
     priv fn show(window: u64, how: i32) -> i32 = "ShowWindow";
+    @target(os = "linux")
+    priv fn x_connect(name: u64, screen: u64) -> u64 = "xcb_connect";
+    @target(os = "linux")
+    priv fn x_failed(link: u64) -> i32 = "xcb_connection_has_error";
+    @target(os = "linux")
+    priv fn x_disconnect(link: u64) = "xcb_disconnect";
+    @target(os = "linux")
+    priv fn x_flush(link: u64) -> i32 = "xcb_flush";
+    @target(os = "linux")
+    priv fn x_new_id(link: u64) -> u32 = "xcb_generate_id";
+    @target(os = "linux")
+    priv fn x_create(link: u64, depth: u8, window: u32, parent: u32, x: i16, y: i16, w: u16, h: u16, border: u16, class: u16, visual: u32, mask: u32, @ptr values: [u32]) -> u32 = "xcb_create_window";
+    @target(os = "linux")
+    priv fn x_attributes(link: u64, window: u32, mask: u32, @ptr values: [u32]) -> u32 = "xcb_change_window_attributes";
+    @target(os = "linux")
+    priv fn x_configure(link: u64, window: u32, mask: u16, @ptr values: [u32]) -> u32 = "xcb_configure_window";
+    @target(os = "linux")
+    priv fn x_map(link: u64, window: u32) -> u32 = "xcb_map_window";
+    @target(os = "linux")
+    priv fn x_unmap(link: u64, window: u32) -> u32 = "xcb_unmap_window";
+    @target(os = "linux")
+    priv fn x_open_font(link: u64, font: u32, len: u16, @ptr name: [u8]) -> u32 = "xcb_open_font";
+    @target(os = "linux")
+    priv fn x_close_font(link: u64, font: u32) -> u32 = "xcb_close_font";
+    @target(os = "linux")
+    priv fn x_cursor(link: u64, cursor: u32, font: u32, mask_font: u32, glyph: u16, mask_glyph: u16, r: u16, g: u16, b: u16, back_r: u16, back_g: u16, back_b: u16) -> u32 = "xcb_create_glyph_cursor";
+    @target(os = "linux")
+    priv fn x_free_cursor(link: u64, cursor: u32) -> u32 = "xcb_free_cursor";
+    @target(os = "linux")
+    priv fn x_set_property(link: u64, mode: u8, window: u32, property: u32, kind: u32, format: u8, len: u32, @ptr data: [u8]) -> u32 = "xcb_change_property";
+    @target(os = "linux")
+    priv fn x_send(link: u64, propagate: u8, to: u32, mask: u32, @ptr event: [u8]) -> u32 = "xcb_send_event";
+    @target(os = "linux")
+    priv fn x_ungrab(link: u64, time: u32) -> u32 = "xcb_ungrab_pointer";
+    @target(os = "linux")
+    priv fn x_event(link: u64) -> u64 = "xcb_poll_for_event";
+    @target(os = "linux")
+    priv fn x_ask_atom(link: u64, only_if_exists: u8, len: u16, @ptr name: [u8]) -> u32 = "xcb_intern_atom";
+    @target(os = "linux")
+    priv fn x_atom(link: u64, cookie: u32, error: u64) -> u64 = "xcb_intern_atom_reply";
+    @target(os = "linux")
+    priv fn x_ask_property(link: u64, delete: u8, window: u32, property: u32, kind: u32, from: u32, len: u32) -> u32 = "xcb_get_property";
+    @target(os = "linux")
+    priv fn x_property(link: u64, cookie: u32, error: u64) -> u64 = "xcb_get_property_reply";
+    @target(os = "linux")
+    priv fn x_ask_size(link: u64, window: u32) -> u32 = "xcb_get_geometry";
+    @target(os = "linux")
+    priv fn x_size(link: u64, cookie: u32, error: u64) -> u64 = "xcb_get_geometry_reply";
+    @target(os = "linux")
+    priv fn copy(@ptr mut into: [u8], from: u64, len: u64) -> u64 = "memcpy";
+    @target(os = "linux")
+    priv fn release(at: u64) = "free";
 }
 
 /// "BloodFrame" and a letter: the first one keeps the height of the top, and the others the parts
@@ -172,7 +224,7 @@ fn moves(window: u64, x: i32, y: i32) -> bool needs { FrameSys } {
 
 /// Takes the title bar away from `window`, an `HWND` of the calling thread. False when the system
 /// refuses, and always outside Windows. Doing it twice is the same as once.
-pub fn take(window: u64) -> bool needs { FrameSys } {
+fn win_take(window: u64) -> bool needs { FrameSys } {
     if std.os.target() is .Windows {
         if window == 0 || FrameSys.set_subclass(window, FrameSys.proc(), SUBCLASS_ID, 0) == 0 {
             return false
@@ -184,7 +236,7 @@ pub fn take(window: u64) -> bool needs { FrameSys } {
 }
 
 /// Gives the window its title bar back.
-pub fn give_back(window: u64) needs { FrameSys } {
+fn win_give_back(window: u64) needs { FrameSys } {
     if std.os.target() is .Windows {
         if window != 0 {
             forget(window)
@@ -206,7 +258,7 @@ fn forget(window: u64) needs { FrameSys } {
 /// with a double click and open its menu with the right button. Each is from a pixel to another,
 /// counted from the left; the rest is for the buttons of the program, that gets its clicks. Those
 /// after the first `MAX_SPANS` are left out.
-pub fn caption(window: u64, height: i32, spans: [(i32, i32)]) needs { FrameSys } {
+fn win_caption(window: u64, height: i32, spans: [(i32, i32)]) needs { FrameSys } {
     if std.os.target() is .Windows {
         if window == 0 {
             return
@@ -233,7 +285,7 @@ fn put(window: u64, slot: u64, value: u64) needs { FrameSys } {
 }
 
 /// Sends the window to the task bar.
-pub fn minimize(window: u64) needs { FrameSys } {
+fn win_minimize(window: u64) needs { FrameSys } {
     if std.os.target() is .Windows {
         if window != 0 {
             let _ = FrameSys.show(window, SW_MINIMIZE)
@@ -242,7 +294,7 @@ pub fn minimize(window: u64) needs { FrameSys } {
 }
 
 /// Maximizes the window, or puts it back as it was.
-pub fn toggle_maximized(window: u64) needs { FrameSys } {
+fn win_toggle_maximized(window: u64) needs { FrameSys } {
     if std.os.target() is .Windows {
         if window != 0 {
             let _ = FrameSys.show(window, if FrameSys.zoomed(window) != 0 { SW_RESTORE } else { SW_MAXIMIZE })
@@ -250,6 +302,68 @@ pub fn toggle_maximized(window: u64) needs { FrameSys } {
     }
 }
 
-pub fn is_maximized(window: u64) -> bool needs { FrameSys } {
+fn win_is_maximized(window: u64) -> bool needs { FrameSys } {
     if std.os.target() is .Windows { window != 0 && FrameSys.zoomed(window) != 0 } else { false }
+}
+
+/// A window whose title bar the program draws.
+pub struct Frame {
+    priv window: u64
+    priv x: Option<X>
+}
+
+/// Takes the title bar away from `window`: on Windows an `HWND` of the calling thread, on Linux the
+/// number of an X11 window. `None` when the system refuses, and with Wayland: leave the bar of the
+/// system there, and don't draw yours.
+pub fn Frame.take(window: u64) -> Option<Frame> needs { FrameSys } {
+    if std.os.target() is .Windows { return if win_take(window) { .Some(Frame { window, x: .None }) } else { .None } }
+    match x_take(window) { .Some(x) => .Some(Frame { window, x: .Some(move x) }), .None => .None }
+}
+
+/// Which parts of the first `height` pixels act as a title bar: they move the window, maximize it
+/// with a double click and open its menu with the right button. Each is from a pixel to another,
+/// counted from the left; the rest is for the buttons of the program, that gets its clicks. Those
+/// after the first `MAX_SPANS` are left out.
+pub fn Frame.caption(mut f: Frame, height: i32, spans: [(i32, i32)]) needs { FrameSys } {
+    win_caption(f.window, height, spans)
+    if f.x is .Some(x) {
+        x.height = height
+        x.spans = spans.to_vec()
+        x_place(x)
+    }
+}
+
+/// How many pixels of each edge resize the window on Linux: 6 until it is told. Windows works it out.
+pub fn Frame.edges(mut f: Frame, pixels: i32) needs { FrameSys } {
+    if f.x is .Some(x) {
+        x.edge = pixels
+        x_place(x)
+    }
+}
+
+/// On Linux, does what was asked for with the mouse; call it often, as in each turn of the program's
+/// loop. On Windows the system does it by itself.
+pub fn Frame.turn(mut f: Frame) needs { FrameSys } { if f.x is .Some(x) { x_turn(mut x) } }
+
+/// Sends the window to the task bar.
+pub fn Frame.minimize(f: Frame) needs { FrameSys } {
+    win_minimize(f.window)
+    if f.x is .Some(x) { x_minimize(x) }
+}
+
+/// Maximizes the window, or puts it back as it was.
+pub fn Frame.toggle_maximized(f: Frame) needs { FrameSys } {
+    win_toggle_maximized(f.window)
+    if f.x is .Some(x) { x_toggle(x) }
+}
+
+/// On Linux, as of the last `turn`.
+pub fn Frame.is_maximized(f: Frame) -> bool needs { FrameSys } {
+    if f.x is .Some(x) { x.maximized } else { win_is_maximized(f.window) }
+}
+
+/// Gives the window its title bar back. Call it too when the window is gone: on Linux it ends the
+/// connection to the X server.
+pub fn Frame.give_back(move f: Frame) needs { FrameSys } {
+    if f.x is .Some(x) { x_give_back(x) } else { win_give_back(f.window) }
 }

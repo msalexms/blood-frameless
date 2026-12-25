@@ -1,0 +1,33 @@
+/// Takes the title bar of a window away for ten seconds, given its number in the X server, and makes
+/// its first 38 pixels move it. Linux only: on Windows only the program that made a window can.
+namespace dress
+
+fn say(line: str) needs { std.sys.Stdio } {
+    try { std.sys.Stdio.write_out(std.bytes.of_str("$line\n"))? } catch { _ => {} }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, frameless.FrameSys } {
+        let args = std.os.args()
+        let window = if args.len() > 0 { try { std.text.parse_u64(args[0])? } catch { _ => 0 } } else { 0 }
+        let .Some(frame) = frameless.Frame.take(window) else {
+            say("the window keeps its title bar")
+            return 1
+        }
+        // From 100 on they are for the buttons of the program.
+        frame.caption(38, [(0, 100)])
+        say("taken")
+        let was = false
+        for _ in 0..500 {
+            frame.turn()
+            if frame.is_maximized() != was {
+                was = !was
+                say("maximized $was")
+            }
+            std.sys.Clock.sleep(std.time.millis(20))
+        }
+        frame.give_back()
+        say("given back")
+    }
+    0
+}

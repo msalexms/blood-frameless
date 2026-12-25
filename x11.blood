@@ -1,0 +1,324 @@
+/// Linux with X11: a connection of our own to the X server. The window manager is asked for a window
+/// without decorations (`_MOTIF_WM_HINTS`), and windows inside it that can't be seen take the presses
+/// on its edges and on the parts that move it. From there the window manager does the moving, as the
+/// Extended Window Manager Hints say, so the toolkit's connection is left alone.
+namespace frameless
+
+const X_PRESS: u8 = 4
+const X_RELEASE: u8 = 5
+const X_MOTION: u8 = 6
+const X_DESTROYED: u8 = 17
+const X_CONFIGURED: u8 = 22
+const X_PROPERTY: u8 = 28
+const X_MESSAGE: u8 = 33
+/// `XCB_EVENT_MASK_BUTTON_PRESS | BUTTON_RELEASE | BUTTON_1_MOTION`.
+const X_PRESSES: u32 = 268
+/// `XCB_EVENT_MASK_STRUCTURE_NOTIFY | PROPERTY_CHANGE`, on the window itself.
+const X_CHANGES: u32 = 0x420000
+/// `XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY | SUBSTRUCTURE_REDIRECT`: a message for the window manager.
+const X_TO_MANAGER: u32 = 0x180000
+const X_INPUT_ONLY: u16 = 2
+/// `XCB_CW_EVENT_MASK`, and with `OVERRIDE_REDIRECT` and `CURSOR`.
+const X_CW_EVENTS: u32 = 2048
+const X_CW_GRIP: u32 = 18944
+const X_ANY_TYPE: u32 = 0
+const X_ATOM: u32 = 4
+/// How far the pointer goes with the button down before the window moves, and how long two clicks
+/// can be apart, in milliseconds.
+const X_SLACK: i32 = 4
+const X_TWICE: u64 = 400
+/// `_NET_WM_MOVERESIZE_MOVE`. The edges are the numbers from 0, clockwise from the top left corner.
+const X_MOVE: u32 = 8
+/// Their pointers in the font `cursor`, in the same order.
+const X_CURSORS: [u16; 8] = [134, 138, 136, 96, 14, 16, 12, 70]
+const X_NAMES: [str; 9] = ["_MOTIF_WM_HINTS", "_NET_SUPPORTED", "_NET_WM_MOVERESIZE", "_NET_WM_STATE", "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_FULLSCREEN", "WM_CHANGE_STATE", "_GTK_SHOW_WINDOW_MENU"]
+const HINTS: u64 = 0
+const SUPPORTED: u64 = 1
+const MOVERESIZE: u64 = 2
+const STATE: u64 = 3
+const TALL: u64 = 4
+const WIDE: u64 = 5
+const FULL: u64 = 6
+const CHANGE: u64 = 7
+const MENU: u64 = 8
+
+/// A button that went down on one of our parts.
+@derive(Copy)
+struct Press { on: u32, x: i32, y: i32, time: u64 }
+
+struct X {
+    link: u64
+    window: u32
+    root: u32
+    atoms: Vec<u32>
+    /// The parts that move the window, and then the eight edges, which are over them.
+    parts: Vec<u32>
+    w: i32
+    h: i32
+    maximized: bool
+    full: bool
+    gone: bool
+    height: i32
+    spans: Vec<(i32, i32)>
+    edge: i32
+    held: Option<Press>
+    last: Option<Press>
+}
+
+/// Numbers come in the byte order of this machine, which on what Blood builds for is the little one.
+fn u16_at(b: [u8], at: u64) -> u64 { b[at].to_u64() | (b[at + 1].to_u64() << 8) }
+fn u32_at(b: [u8], at: u64) -> u64 { u16_at(b, at) | (u16_at(b, at + 2) << 16) }
+
+fn push_u32(mut out: Vec<u8>, n: u32) {
+    for i in 0..4u32 { out.push(((n >> (i * 8)) & 255).to_u8()) }
+}
+
+/// The first `len` bytes of what the server said at `at`; empty when it said nothing.
+fn x_read(at: u64, len: u64) -> Vec<u8> needs { FrameSys } {
+    let out: Vec<u8> = []
+    if std.os.target() is .Linux {
+        if at == 0 { return out }
+        for _ in 0..len { out.push(0) }
+        let into: [u8] = std.buf.slice_mut<u8>(mut out.items, 0, len)
+        let _ = FrameSys.copy(mut into, at, len)
+    }
+    out
+}
+
+/// The same, and frees it.
+fn x_answer(at: u64, len: u64) -> Vec<u8> needs { FrameSys } {
+    let out = x_read(at, len)
+    if std.os.target() is .Linux { if at != 0 { FrameSys.release(at) } }
+    out
+}
+
+/// The numbers of a property of a window: at most 1024.
+fn x_numbers(link: u64, window: u32, property: u32, kind: u32) -> Vec<u32> needs { FrameSys } {
+    let out: Vec<u32> = []
+    if std.os.target() is .Linux {
+        let said = FrameSys.x_property(link, FrameSys.x_ask_property(link, 0, window, property, kind, 0, 1024), 0)
+        let head = x_read(said, 32)
+        // They come after the 32 bytes of every answer, when they are of 32 bits.
+        let n: u64 = if head.is_empty() || head[1] != 32 { 0 } else { u32_at(head.view_of(), 16) }
+        let all = x_answer(said, if said == 0 { 0 } else { 32 + n * 4 })
+        for i in 0..n { out.push(u32_at(all.view_of(), 32 + i * 4).to_u32()) }
+    }
+    out
+}
+
+/// `None` without an X server, or without a window manager that moves windows when it is asked to.
+fn x_take(window: u64) -> Option<X> needs { FrameSys } {
+    if std.os.target() is .Linux {
+        if window == 0 { return .None }
+        let link = FrameSys.x_connect(0, 0)
+        if FrameSys.x_failed(link) != 0 {
+            FrameSys.x_disconnect(link)
+            return .None
+        }
+        let atoms: Vec<u32> = []
+        for name in X_NAMES {
+            let bytes = std.bytes.of_str(name)
+            let atom = x_answer(FrameSys.x_atom(link, FrameSys.x_ask_atom(link, 0, bytes.len().to_u16(), bytes), 0), 12)
+            atoms.push(if atom.is_empty() { 0 } else { u32_at(atom.view_of(), 8).to_u32() })
+        }
+        let size = x_answer(FrameSys.x_size(link, FrameSys.x_ask_size(link, window.to_u32()), 0), 20)
+        let root: u32 = if size.is_empty() { 0 } else { u32_at(size.view_of(), 8).to_u32() }
+        if root == 0 || !x_numbers(link, root, atoms[SUPPORTED], X_ATOM).contains(atoms[MOVERESIZE]) {
+            FrameSys.x_disconnect(link)
+            return .None
+        }
+        let x = X {
+            link, window: window.to_u32(), root, atoms: move atoms, parts: [], w: u16_at(size.view_of(), 16).to_i32(), h: u16_at(size.view_of(), 18).to_i32(),
+            maximized: false, full: false, gone: false, height: 0, spans: [], edge: EDGE, held: .None, last: .None,
+        }
+        let _ = FrameSys.x_attributes(link, x.window, X_CW_EVENTS, [X_CHANGES])
+        x_decorate(x, false)
+        let font = FrameSys.x_new_id(link)
+        let name = std.bytes.of_str("cursor")
+        let _ = FrameSys.x_open_font(link, font, name.len().to_u16(), name)
+        for i in 0..MAX_SPANS + 8 {
+            let cursor: u32 = 0
+            if i >= MAX_SPANS {
+                cursor = FrameSys.x_new_id(link)
+                let glyph = X_CURSORS[i - MAX_SPANS]
+                let _ = FrameSys.x_cursor(link, cursor, font, font, glyph, glyph + 1, 0, 0, 0, 65535, 65535, 65535)
+            }
+            let part = FrameSys.x_new_id(link)
+            let _ = FrameSys.x_create(link, 0, part, x.window, 0, 0, 1, 1, 0, X_INPUT_ONLY, 0, X_CW_GRIP, [1, X_PRESSES, cursor])
+            if cursor != 0 { let _ = FrameSys.x_free_cursor(link, cursor) }
+            x.parts.push(part)
+        }
+        let _ = FrameSys.x_close_font(link, font)
+        x_look(mut x)
+        x_place(x)
+        return .Some(move x)
+    }
+    .None
+}
+
+/// Asks the window manager for its decorations, or for none.
+fn x_decorate(x: X, on: bool) needs { FrameSys } {
+    if std.os.target() is .Linux {
+        // `MWM_HINTS_DECORATIONS`, and which.
+        let hints: Vec<u8> = []
+        for n in [2u32, 0, if on { 1 } else { 0 }, 0, 0] { push_u32(mut hints, n) }
+        let _ = FrameSys.x_set_property(x.link, 0, x.window, x.atoms[HINTS], x.atoms[HINTS], 32, 5, hints.view_of())
+    }
+}
+
+/// Learns whether the window is maximized or covers the screen.
+fn x_look(mut x: X) needs { FrameSys } {
+    let states = x_numbers(x.link, x.window, x.atoms[STATE], X_ATOM)
+    x.maximized = states.contains(x.atoms[TALL]) && states.contains(x.atoms[WIDE])
+    x.full = states.contains(x.atoms[FULL])
+}
+
+/// Where each part goes, `None` for those not in use: the ones that move the window and the edges.
+fn x_places(w: i32, h: i32, height: i32, spans: [(i32, i32)], edge: i32) -> Vec<Option<(i32, i32, i32, i32)>> {
+    let out: Vec<Option<(i32, i32, i32, i32)>> = []
+    for one in spans {
+        let left = std.num.max(one.0, 0)
+        let right = std.num.min(one.1, w)
+        if right > left && height > 0 && out.len() < MAX_SPANS { out.push(.Some((left, 0, right - left, height))) }
+    }
+    while out.len() < MAX_SPANS { out.push(.None) }
+    let (along, down) = (w - edge * 2, h - edge * 2)
+    if edge <= 0 || along <= 0 || down <= 0 {
+        for _ in 0..8 { out.push(.None) }
+        return out
+    }
+    let all: Vec<(i32, i32, i32, i32)> = [
+        (0, 0, edge, edge), (edge, 0, along, edge), (w - edge, 0, edge, edge), (w - edge, edge, edge, down),
+        (w - edge, h - edge, edge, edge), (edge, h - edge, along, edge), (0, h - edge, edge, edge), (0, edge, edge, down),
+    ]
+    for one in all { out.push(.Some(one)) }
+    out
+}
+
+fn x_place(x: X) needs { FrameSys } {
+    if std.os.target() is .Linux {
+        let places = x_places(x.w, x.h, if x.full { 0 } else { x.height }, x.spans.view_of(), if x.maximized || x.full { 0 } else { x.edge })
+        for i in 0..x.parts.len() {
+            if places[i] is .Some(at) {
+                // `X | Y | WIDTH | HEIGHT`.
+                let _ = FrameSys.x_configure(x.link, x.parts[i], 15, [at.0.to_u32(), at.1.to_u32(), at.2.to_u32(), at.3.to_u32()])
+                let _ = FrameSys.x_map(x.link, x.parts[i])
+            } else {
+                let _ = FrameSys.x_unmap(x.link, x.parts[i])
+            }
+        }
+        let _ = FrameSys.x_flush(x.link)
+    }
+}
+
+/// A message about a window, as an event of 32 bytes.
+fn x_message(window: u32, kind: u32, data: [u32]) -> Vec<u8> {
+    let out: Vec<u8> = [X_MESSAGE, 32, 0, 0]
+    push_u32(mut out, window)
+    push_u32(mut out, kind)
+    for i in 0..5u64 { push_u32(mut out, if i < data.len() { data[i] } else { 0 }) }
+    out
+}
+
+fn x_tell(x: X, kind: u32, data: [u32]) needs { FrameSys } {
+    if std.os.target() is .Linux {
+        let _ = FrameSys.x_send(x.link, 0, x.root, X_TO_MANAGER, x_message(x.window, kind, data).view_of())
+        let _ = FrameSys.x_flush(x.link)
+    }
+}
+
+/// Lets go of the pointer, which is ours while the button is down, for the window manager to have it.
+fn x_let_go(x: X) needs { FrameSys } {
+    if std.os.target() is .Linux { let _ = FrameSys.x_ungrab(x.link, 0) }
+}
+
+/// Does what was asked for with the mouse since the last time.
+fn x_turn(mut x: X) needs { FrameSys } {
+    if std.os.target() is .Linux {
+        if x.gone { return }
+        let changed = false
+        let moved: Option<Press> = .None
+        loop {
+            let event = x_answer(FrameSys.x_event(x.link), 32)
+            if event.is_empty() { break }
+            let e = event.view_of()
+            // The high bit marks the events that another program sent, as the window manager does to say the size.
+            let kind: u8 = e[0] & 0x7F
+            if kind == X_DESTROYED && u32_at(e, 8).to_u32() == x.window {
+                x.gone = true
+                return
+            }
+            if kind == X_CONFIGURED && u32_at(e, 8).to_u32() == x.window {
+                let size = (u16_at(e, 20).to_i32(), u16_at(e, 22).to_i32())
+                if size != (x.w, x.h) {
+                    x.w = size.0
+                    x.h = size.1
+                    changed = true
+                }
+            }
+            if kind == X_PROPERTY && u32_at(e, 8).to_u32() == x.atoms[STATE] {
+                x_look(mut x)
+                changed = true
+            }
+            if kind == X_RELEASE && e[1] == 1 {
+                x.held = .None
+                moved = .None
+            }
+            if kind == X_PRESS || kind == X_MOTION {
+                let at = Press { on: u32_at(e, 12).to_u32(), x: signed(u16_at(e, 20)), y: signed(u16_at(e, 22)), time: u32_at(e, 4) }
+                if kind == X_MOTION {
+                    if x.held is .Some(from) { if far(from, at) { moved = .Some(from) } }
+                } else if e[1] == 1 {
+                    if x_part(x, at.on) is .Some(i) {
+                        if i >= MAX_SPANS {
+                            // An edge has nothing else to do: it needs no movement.
+                            moved = .Some(at)
+                        } else if x.last is .Some(before) && is_second(before, at) {
+                            x.last = .None
+                            x.held = .None
+                            x_let_go(x)
+                            x_toggle(x)
+                        } else {
+                            x.held = .Some(at)
+                            x.last = .Some(at)
+                        }
+                    }
+                } else if e[1] == 3 {
+                    x_let_go(x)
+                    x_tell(x, x.atoms[MENU], [0, at.x.to_u32(), at.y.to_u32()])
+                }
+            }
+        }
+        if changed { x_place(x) }
+        if moved is .Some(from) {
+            x.held = .None
+            let i = x_part(x, from.on) ?? 0
+            x_let_go(x)
+            // The last 1 says that it comes from a program and not from a pager.
+            x_tell(x, x.atoms[MOVERESIZE], [from.x.to_u32(), from.y.to_u32(), if i >= MAX_SPANS { (i - MAX_SPANS).to_u32() } else { X_MOVE }, 1, 1])
+        }
+    }
+}
+
+fn far(a: Press, b: Press) -> bool { std.num.max(a.x - b.x, b.x - a.x) > X_SLACK || std.num.max(a.y - b.y, b.y - a.y) > X_SLACK }
+/// The clock of the server starts again every 49 days.
+fn is_second(before: Press, now: Press) -> bool { before.on == now.on && !far(before, now) && now.time >= before.time && now.time - before.time < X_TWICE }
+
+fn x_part(x: X, window: u32) -> Option<u64> {
+    for i in 0..x.parts.len() { if x.parts[i] == window { return .Some(i) } }
+    .None
+}
+
+/// `_NET_WM_STATE_TOGGLE` of both at once.
+fn x_toggle(x: X) needs { FrameSys } { x_tell(x, x.atoms[STATE], [2, x.atoms[TALL], x.atoms[WIDE], 1]) }
+/// To `IconicState`.
+fn x_minimize(x: X) needs { FrameSys } { x_tell(x, x.atoms[CHANGE], [3]) }
+
+/// Gives the window its decorations back. The parts go with the connection.
+fn x_give_back(x: X) needs { FrameSys } {
+    if std.os.target() is .Linux {
+        if !x.gone { x_decorate(x, true) }
+        let _ = FrameSys.x_flush(x.link)
+        FrameSys.x_disconnect(x.link)
+    }
+}

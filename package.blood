@@ -1,7 +1,7 @@
 /// Windows without the title bar of the system, for programs that draw their own.
 Package {
     name: "frameless"
-    version: "0.1.0"
+    version: "0.2.0"
     src: "."
     ffi: Ffi {
         symbols: [
@@ -9,9 +9,13 @@ Package {
             "SetPropW", "GetPropW", "RemovePropW",
             "SetWindowPos", "GetWindowRect", "GetWindowLongPtrW", "GetDpiForWindow", "GetSystemMetricsForDpi",
             "InflateRect", "IsZoomed", "ShowWindow",
+            // Linux
+            "xcb_change_property", "xcb_change_window_attributes", "xcb_close_font", "xcb_configure_window", "xcb_connect", "xcb_connection_has_error", "xcb_create_glyph_cursor", "xcb_create_window", "xcb_disconnect", "xcb_flush", "xcb_free_cursor", "xcb_generate_id", "xcb_get_geometry", "xcb_get_geometry_reply", "xcb_get_property", "xcb_get_property_reply", "xcb_intern_atom", "xcb_intern_atom_reply", "xcb_map_window", "xcb_open_font", "xcb_poll_for_event", "xcb_send_event", "xcb_ungrab_pointer", "xcb_unmap_window",
+            "memcpy", "free",
             // For the tests, which make a window and ask it.
             "CreateWindowExW", "DestroyWindow", "SendMessageW", "GetClientRect",
         ]
         windows: Link { libs: ["user32", "comctl32"] }
+        linux: Link { libs: ["xcb"] }
     }
 }

@@ -40,11 +40,11 @@ test "the inside is the whole window, and it can have its title bar back" {
             let w = make(WS_OVERLAPPEDWINDOW)
             let before = inside(w)
             assert before.0 < 400 && before.1 < 290
-            assert take(w) && take(w) && inside(w) == (400, 300)
-            give_back(w)
+            assert win_take(w) && win_take(w) && inside(w) == (400, 300)
+            win_give_back(w)
             assert inside(w) == before
             unmake(w)
-            assert !take(w)
+            assert !win_take(w)
         }
     }
 }
@@ -53,14 +53,14 @@ test "the top moves the window where it was told, and the edges resize it" {
     if std.os.target() is .Windows {
         provide { FrameSys, TestSys } {
             let w = make(WS_OVERLAPPEDWINDOW)
-            assert take(w) && ask(w, 50, 20) == HTCLIENT
-            caption(w, 38, [(30, 100), (200, 300), (9, 9), (350, 340)])
+            assert win_take(w) && ask(w, 50, 20) == HTCLIENT
+            win_caption(w, 38, [(30, 100), (200, 300), (9, 9), (350, 340)])
             assert ask(w, 50, 20) == HTCAPTION && ask(w, 299, 37) == HTCAPTION
             assert ask(w, 29, 20) == HTCLIENT && ask(w, 150, 20) == HTCLIENT && ask(w, 300, 20) == HTCLIENT && ask(w, 50, 38) == HTCLIENT
             assert ask(w, 50, 0) == 12 && ask(w, 0, 0) == 13 && ask(w, 399, 150) == 11 && ask(w, 399, 299) == 17
-            caption(w, 38, [(0, 60)])
+            win_caption(w, 38, [(0, 60)])
             assert ask(w, 50, 20) == HTCAPTION && ask(w, 250, 20) == HTCLIENT
-            give_back(w)
+            win_give_back(w)
             assert ask(w, 50, 20) != HTCAPTION
             unmake(w)
         }
@@ -71,10 +71,10 @@ test "a window that covers the screen is left alone" {
     if std.os.target() is .Windows {
         provide { FrameSys, TestSys } {
             let w = make(WS_POPUP)
-            assert take(w)
-            caption(w, 38, [(0, 400)])
+            assert win_take(w)
+            win_caption(w, 38, [(0, 400)])
             assert inside(w) == (400, 300) && ask(w, 50, 20) != HTCAPTION && ask(w, 0, 0) != 13
-            assert !is_maximized(w)
+            assert !win_is_maximized(w)
             unmake(w)
         }
     }
@@ -89,10 +89,48 @@ test "the edges" {
 
 test "without a window, or outside Windows, nothing happens" {
     provide { FrameSys } {
-        assert !take(0) && !is_maximized(0)
-        caption(0, 38, [(0, 60)])
-        minimize(0)
-        toggle_maximized(0)
-        give_back(0)
+        assert !win_take(0) && !win_is_maximized(0)
+        win_caption(0, 38, [(0, 60)])
+        win_minimize(0)
+        win_toggle_maximized(0)
+        win_give_back(0)
     }
+}
+
+test "a frame of the system is taken and given back" {
+    if std.os.target() is .Windows {
+        provide { FrameSys, TestSys } {
+            let w = make(WS_OVERLAPPEDWINDOW)
+            let before = inside(w)
+            let .Some(f) = Frame.take(w) else {
+                assert false
+                return
+            }
+            f.caption(38, [(0, 100)])
+            f.turn()
+            assert inside(w) == (400, 300) && ask(w, 50, 20) == HTCAPTION && !f.is_maximized()
+            f.give_back()
+            assert inside(w) == before
+            unmake(w)
+            assert Frame.take(0) is .None
+        }
+    }
+}
+
+test "the parts of a window that move and resize it" {
+    let all = x_places(400, 300, 38, [(30, 100), (9, 9), (350, 500), (-5, 10)], 6)
+    assert all.len() == MAX_SPANS + 8
+    assert all[0] == .Some((30, 0, 70, 38)) && all[1] == .Some((350, 0, 50, 38)) && all[2] == .Some((0, 0, 10, 38)) && all[3].is_none()
+    // Clockwise from the top left corner, as `_NET_WM_MOVERESIZE` numbers them.
+    assert all[8] == .Some((0, 0, 6, 6)) && all[9] == .Some((6, 0, 388, 6)) && all[12] == .Some((394, 294, 6, 6)) && all[15] == .Some((0, 6, 6, 288))
+    for one in x_places(400, 300, 0, [(0, 9)], 0) { assert one.is_none() }
+    for one in x_places(10, 300, 0, [], 6) { assert one.is_none() }
+}
+
+test "a message to the window manager" {
+    let m = x_message(0x1200005, 300, [7, 8])
+    assert m.len() == 32 && m[0] == 33 && m[1] == 32 && u32_at(m.view_of(), 4) == 0x1200005 && u32_at(m.view_of(), 8) == 300
+    assert u32_at(m.view_of(), 12) == 7 && u32_at(m.view_of(), 16) == 8 && u32_at(m.view_of(), 28) == 0
+    let a = Press { on: 5, x: 10, y: 10, time: 1000 }
+    assert is_second(a, Press { time: 1300, ..a }) && !is_second(a, Press { time: 1500, ..a }) && !is_second(a, Press { x: 20, time: 1100, ..a }) && !is_second(a, Press { on: 6, time: 1100, ..a }) && !is_second(a, Press { time: 3, ..a })
 }

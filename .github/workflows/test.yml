@@ -15,6 +15,51 @@ jobs:
           tar xzf blood-0.0.19-linux-x86_64.tar.gz -C "$RUNNER_TEMP/blood"
           rm blood-0.0.19-linux-x86_64.tar.gz
           dirname "$(find "$RUNNER_TEMP/blood" -name blood -type f | head -1)" >> "$GITHUB_PATH"
+      - name: Install the X server
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -yqq --no-install-recommends libxcb1-dev xvfb xdotool openbox x11-utils
       - name: Test
         run: |
           blood test
+      - name: The window of another program, moved and resized with the mouse
+        run: |
+          # The example takes the library from its repository; here, the one being tested.
+          mkdir "$RUNNER_TEMP/ws" && cp -r . "$RUNNER_TEMP/ws/frameless" && mv "$RUNNER_TEMP/ws/frameless/examples/dress" "$RUNNER_TEMP/ws/dress"
+          rm -rf "$RUNNER_TEMP/ws/frameless/.git" "$RUNNER_TEMP/ws/frameless/.blood"
+          echo 'Workspace { members: ["frameless", "dress"] }' > "$RUNNER_TEMP/ws/workspace.blood"
+          sed -i 's/source: .*allow_callbacks.*/allow_ffi: true }/' "$RUNNER_TEMP/ws/dress/package.blood"
+          (cd "$RUNNER_TEMP/ws" && blood build dress -o "$RUNNER_TEMP/dress")
+          export DISPLAY=:7
+          Xvfb :7 -screen 0 1000x700x24 & sleep 1
+          stdbuf -oL xev -geometry 300x200 > "$RUNNER_TEMP/xev" & sleep 1
+          window=$(xdotool search --name 'Event Tester')
+          # Without a window manager nobody would move it.
+          ! "$RUNNER_TEMP/dress" "$window"
+          openbox & sleep 1
+          at() { xdotool getwindowgeometry --shell "$window" | grep -E '^(X|Y|WIDTH|HEIGHT)=' | cut -d= -f2 | tr '\n' ' '; }
+          drag() { # X Y in the window, and how far
+            xdotool mousemove --window "$window" "$1" "$2" sleep .1 mousedown 1 sleep .1
+            for _ in 1 2 3 4 5; do xdotool mousemove_relative --sync -- $(($3 / 5)) $(($4 / 5)) sleep .05; done
+            xdotool mouseup 1 sleep .3
+          }
+          same() { echo "$1: $3"; [ "$2" = "$3" ] || { echo "expected $2"; exit 1; }; }
+          xdotool windowmove --sync "$window" 200 150; sleep .5
+          xprop -id "$window" _NET_FRAME_EXTENTS
+          "$RUNNER_TEMP/dress" "$window" > "$RUNNER_TEMP/said" & dress=$!
+          sleep 1
+          same "without title bar" "_NET_FRAME_EXTENTS(CARDINAL) = 0, 0, 0, 0" "$(xprop -id "$window" _NET_FRAME_EXTENTS)"
+          read -r x y w h <<< "$(at)"
+          drag 50 20 100 50
+          same "moved by the top" "$((x + 100)) $((y + 50)) $w $h " "$(at)"
+          drag $((w - 2)) $((h - 2)) 50 25
+          same "resized by a corner" "$((x + 100)) $((y + 50)) $((w + 50)) $((h + 25)) " "$(at)"
+          drag 200 20 50 50
+          same "the rest of the top is of the program" "$((x + 100)) $((y + 50)) $((w + 50)) $((h + 25)) " "$(at)"
+          grep -c '^ButtonPress' "$RUNNER_TEMP/xev" | grep -qx 1
+          sleep .5; xdotool mousemove --window "$window" 40 15 click --repeat 2 --delay 80 1; sleep .5
+          same "maximized with two clicks" "0 0 1000 700 " "$(at)"
+          wait $dress
+          printf '%s\n' "taken" "maximized true" "given back" | diff - "$RUNNER_TEMP/said"
+          sleep .3
+          xprop -id "$window" _NET_FRAME_EXTENTS | grep -v '= 0, 0, 0, 0'
