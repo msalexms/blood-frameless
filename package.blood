@@ -1,0 +1,17 @@
+/// Windows without the title bar of the system, for programs that draw their own.
+Package {
+    name: "frameless"
+    version: "0.1.0"
+    src: "."
+    ffi: Ffi {
+        symbols: [
+            "SetWindowSubclass", "RemoveWindowSubclass", "DefSubclassProc", "blood_frameless_proc",
+            "SetPropW", "GetPropW", "RemovePropW",
+            "SetWindowPos", "GetWindowRect", "GetWindowLongPtrW", "GetDpiForWindow", "GetSystemMetricsForDpi",
+            "InflateRect", "IsZoomed", "ShowWindow",
+            // For the tests, which make a window and ask it.
+            "CreateWindowExW", "DestroyWindow", "SendMessageW", "GetClientRect",
+        ]
+        windows: Link { libs: ["user32", "comctl32"] }
+    }
+}

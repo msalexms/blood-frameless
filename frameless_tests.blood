@@ -1,0 +1,98 @@
+namespace frameless
+
+extern service TestSys {
+    @target(os = "windows")
+    fn create(extra: u32, @ptr class: [u16], title: u64, style: u32, x: i32, y: i32, w: i32, h: i32, parent: u64, menu: u64, module: u64, data: u64) -> u64 = "CreateWindowExW";
+    @target(os = "windows")
+    fn destroy(window: u64) -> i32 = "DestroyWindow";
+    @target(os = "windows")
+    fn send(window: u64, message: u32, wparam: u64, lparam: i64) -> i64 = "SendMessageW";
+    @target(os = "windows")
+    fn client_rect(window: u64, mut rect: Rect) -> i32 = "GetClientRect";
+}
+
+const WS_OVERLAPPEDWINDOW: u32 = 0xCF0000
+const WS_POPUP: u32 = 0x80000000
+
+/// A hidden window at 200, 100, of 400 by 300.
+fn make(style: u32) -> u64 needs { TestSys } {
+    if std.os.target() is .Windows { TestSys.create(0, std.sys.utf8_to_utf16_nul("STATIC"), 0, style, 200, 100, 400, 300, 0, 0, 0, 0) } else { 0 }
+}
+
+fn unmake(window: u64) needs { TestSys } {
+    if std.os.target() is .Windows { let _ = TestSys.destroy(window) }
+}
+
+fn inside(window: u64) -> (i32, i32) needs { TestSys } {
+    let r = Rect { left: 0, top: 0, right: 0, bottom: 0 }
+    if std.os.target() is .Windows { let _ = TestSys.client_rect(window, mut r) }
+    (r.right, r.bottom)
+}
+
+/// What the window says of a place of itself.
+fn ask(window: u64, x: i32, y: i32) -> i64 needs { TestSys } {
+    if std.os.target() is .Windows { TestSys.send(window, WM_NCHITTEST, 0, (((100 + y) << 16) | (200 + x)).to_i64()) } else { 0 }
+}
+
+test "the inside is the whole window, and it can have its title bar back" {
+    if std.os.target() is .Windows {
+        provide { FrameSys, TestSys } {
+            let w = make(WS_OVERLAPPEDWINDOW)
+            let before = inside(w)
+            assert before.0 < 400 && before.1 < 290
+            assert take(w) && take(w) && inside(w) == (400, 300)
+            give_back(w)
+            assert inside(w) == before
+            unmake(w)
+            assert !take(w)
+        }
+    }
+}
+
+test "the top moves the window where it was told, and the edges resize it" {
+    if std.os.target() is .Windows {
+        provide { FrameSys, TestSys } {
+            let w = make(WS_OVERLAPPEDWINDOW)
+            assert take(w) && ask(w, 50, 20) == HTCLIENT
+            caption(w, 38, [(30, 100), (200, 300), (9, 9), (350, 340)])
+            assert ask(w, 50, 20) == HTCAPTION && ask(w, 299, 37) == HTCAPTION
+            assert ask(w, 29, 20) == HTCLIENT && ask(w, 150, 20) == HTCLIENT && ask(w, 300, 20) == HTCLIENT && ask(w, 50, 38) == HTCLIENT
+            assert ask(w, 50, 0) == 12 && ask(w, 0, 0) == 13 && ask(w, 399, 150) == 11 && ask(w, 399, 299) == 17
+            caption(w, 38, [(0, 60)])
+            assert ask(w, 50, 20) == HTCAPTION && ask(w, 250, 20) == HTCLIENT
+            give_back(w)
+            assert ask(w, 50, 20) != HTCAPTION
+            unmake(w)
+        }
+    }
+}
+
+test "a window that covers the screen is left alone" {
+    if std.os.target() is .Windows {
+        provide { FrameSys, TestSys } {
+            let w = make(WS_POPUP)
+            assert take(w)
+            caption(w, 38, [(0, 400)])
+            assert inside(w) == (400, 300) && ask(w, 50, 20) != HTCAPTION && ask(w, 0, 0) != 13
+            assert !is_maximized(w)
+            unmake(w)
+        }
+    }
+}
+
+test "the edges" {
+    assert edge_at(0, 0, 100, 50, 6) == .Some(13) && edge_at(99, 5, 100, 50, 6) == .Some(14) && edge_at(50, 5, 100, 50, 6) == .Some(12)
+    assert edge_at(5, 49, 100, 50, 6) == .Some(16) && edge_at(94, 44, 100, 50, 6) == .Some(17) && edge_at(50, 44, 100, 50, 6) == .Some(15)
+    assert edge_at(5, 25, 100, 50, 6) == .Some(10) && edge_at(94, 25, 100, 50, 6) == .Some(11) && edge_at(6, 6, 100, 50, 6).is_none()
+    assert edge_at(0, 0, 100, 50, 0).is_none() && edge_at(99, 49, 100, 50, 0).is_none()
+}
+
+test "without a window, or outside Windows, nothing happens" {
+    provide { FrameSys } {
+        assert !take(0) && !is_maximized(0)
+        caption(0, 38, [(0, 60)])
+        minimize(0)
+        toggle_maximized(0)
+        give_back(0)
+    }
+}

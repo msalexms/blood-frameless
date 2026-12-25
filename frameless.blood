@@ -1,0 +1,255 @@
+/// Windows without the title bar of the system, for programs that draw their own at the top. The
+/// window keeps all the rest: its shadow, its edges to resize it, its snapping and its animations.
+/// `take` a window once, and tell with `caption` which parts of the top move it.
+namespace frameless
+
+const WM_NCDESTROY: u32 = 0x0082
+const WM_NCCALCSIZE: u32 = 0x0083
+const WM_NCHITTEST: u32 = 0x0084
+const WM_NCACTIVATE: u32 = 0x0086
+/// Tells our procedure from others on the same window.
+const SUBCLASS_ID: u64 = 0x464C4553
+
+const GWL_STYLE: i32 = -16
+const WS_CAPTION: i64 = 0xC00000
+const WS_THICKFRAME: i64 = 0x40000
+const SM_CXFRAME: i32 = 32
+const SM_CYFRAME: i32 = 33
+const SM_CXPADDEDBORDER: i32 = 92
+/// Not moved nor resized, in the same place of the pile, not brought to the front; the frame changed.
+const SWP_FRAME: u32 = 0x37
+const SW_MAXIMIZE: i32 = 3
+const SW_MINIMIZE: i32 = 6
+const SW_RESTORE: i32 = 9
+
+/// Pixels of each edge that resize, at 96 points per inch.
+const EDGE: i32 = 6
+/// Parts of the top that can move a window.
+pub const MAX_SPANS: u64 = 8
+
+@derive(Copy)
+@repr(C)
+struct Rect { left: i32, top: i32, right: i32, bottom: i32 }
+
+/// What is asked of the system on Windows. Elsewhere it has nothing.
+pub extern service FrameSys {
+    @target(os = "windows")
+    @c_symbol("blood_frameless_proc")
+    priv fn proc() -> std.ffi.CFn<fn(u64, u32, u64, i64, u64, u64) -> i64>;
+    @target(os = "windows")
+    priv fn set_subclass(window: u64, proc: std.ffi.CFn<fn(u64, u32, u64, i64, u64, u64) -> i64>, id: u64, data: u64) -> i32 = "SetWindowSubclass";
+    @target(os = "windows")
+    priv fn remove_subclass(window: u64, proc: std.ffi.CFn<fn(u64, u32, u64, i64, u64, u64) -> i64>, id: u64) -> i32 = "RemoveWindowSubclass";
+    @target(os = "windows")
+    priv fn next_proc(window: u64, message: u32, wparam: u64, lparam: i64) -> i64 = "DefSubclassProc";
+    @target(os = "windows")
+    priv fn set_prop(window: u64, @ptr name: [u16], value: u64) -> i32 = "SetPropW";
+    @target(os = "windows")
+    priv fn get_prop(window: u64, @ptr name: [u16]) -> u64 = "GetPropW";
+    @target(os = "windows")
+    priv fn remove_prop(window: u64, @ptr name: [u16]) -> u64 = "RemovePropW";
+    @target(os = "windows")
+    priv fn set_pos(window: u64, after: u64, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32 = "SetWindowPos";
+    @target(os = "windows")
+    priv fn window_rect(window: u64, mut rect: Rect) -> i32 = "GetWindowRect";
+    @target(os = "windows")
+    priv fn style(window: u64, which: i32) -> i64 = "GetWindowLongPtrW";
+    @target(os = "windows")
+    priv fn dpi(window: u64) -> u32 = "GetDpiForWindow";
+    @target(os = "windows")
+    priv fn metric(which: i32, dpi: u32) -> i32 = "GetSystemMetricsForDpi";
+    /// The rectangle is one that the system gave, by its address.
+    @target(os = "windows")
+    priv fn inflate(rect: i64, dx: i32, dy: i32) -> i32 = "InflateRect";
+    @target(os = "windows")
+    priv fn zoomed(window: u64) -> i32 = "IsZoomed";
+    @target(os = "windows")
+    priv fn show(window: u64, how: i32) -> i32 = "ShowWindow";
+}
+
+/// "BloodFrame" and a letter: the first one keeps the height of the top, and the others the parts
+/// of it that move the window.
+fn prop(slot: u64) -> [u16; 12] {
+    [66u16, 108u16, 111u16, 111u16, 100u16, 70u16, 114u16, 97u16, 109u16, 101u16, 97u16 + slot.to_u16(), 0u16]
+}
+
+/// Runs for each message of a taken window.
+@target(os: "windows")
+@c_fn("blood_frameless_proc")
+pub fn blood_frameless_proc(window: u64, message: u32, wparam: u64, lparam: i64, id: u64, data: u64) -> i64 {
+    provide { FrameSys } {
+        if message == WM_NCDESTROY {
+            forget(window)
+        } else if has_title(window) {
+            if message == WM_NCCALCSIZE && wparam != 0 {
+                // The inside is the whole window. A maximized one goes out of the screen by its edges.
+                if FrameSys.zoomed(window) != 0 {
+                    let dpi = FrameSys.dpi(window)
+                    let pad = FrameSys.metric(SM_CXPADDEDBORDER, dpi)
+                    let _ = FrameSys.inflate(lparam, -(FrameSys.metric(SM_CXFRAME, dpi) + pad), -(FrameSys.metric(SM_CYFRAME, dpi) + pad))
+                }
+                return 0
+            }
+            if message == WM_NCHITTEST {
+                let at: u64 = (lparam & 0xFFFFFFFF).to_u64()
+                return part_at(window, signed(at & 0xFFFF), signed((at >> 16) & 0xFFFF))
+            }
+            if message == WM_NCACTIVATE {
+                // Without this the system would paint its title bar over ours.
+                return FrameSys.next_proc(window, message, wparam, -1)
+            }
+        }
+        FrameSys.next_proc(window, message, wparam, lparam)
+    }
+}
+
+/// 16 bits with sign.
+fn signed(n: u64) -> i32 { if n >= 0x8000 { n.to_i32() - 0x10000 } else { n.to_i32() } }
+
+/// Whether the window would have a title bar: not when it covers the screen.
+fn has_title(window: u64) -> bool needs { FrameSys } {
+    if std.os.target() is .Windows { (FrameSys.style(window, GWL_STYLE) & WS_CAPTION) == WS_CAPTION } else { false }
+}
+
+/// What a place of the screen is, as `WM_NCHITTEST` answers it.
+fn part_at(window: u64, x: i32, y: i32) -> i64 needs { FrameSys } {
+    if std.os.target() is .Windows {
+        let at = Rect { left: 0, top: 0, right: 0, bottom: 0 }
+        let _ = FrameSys.window_rect(window, mut at)
+        let zoomed = FrameSys.zoomed(window) != 0
+        let dpi = FrameSys.dpi(window)
+        let edge: i32 = if zoomed || (FrameSys.style(window, GWL_STYLE) & WS_THICKFRAME) == 0 { 0 } else { std.num.max(EDGE * dpi.to_i32() / 96, 1) }
+        if edge_at(x - at.left, y - at.top, at.right - at.left, at.bottom - at.top, edge) is .Some(part) {
+            return part
+        }
+        // The inside of a maximized window starts at the screen, not where the window does.
+        let pad: i32 = if zoomed { FrameSys.metric(SM_CXPADDEDBORDER, dpi) } else { 0 }
+        let dx: i32 = if zoomed { FrameSys.metric(SM_CXFRAME, dpi) + pad } else { 0 }
+        let dy: i32 = if zoomed { FrameSys.metric(SM_CYFRAME, dpi) + pad } else { 0 }
+        if moves(window, x - at.left - dx, y - at.top - dy) { HTCAPTION } else { HTCLIENT }
+    } else {
+        HTCLIENT
+    }
+}
+
+const HTCLIENT: i64 = 1
+const HTCAPTION: i64 = 2
+
+/// The edge or corner at a place of a window of `w` by `h` with edges of `edge` pixels.
+fn edge_at(x: i32, y: i32, w: i32, h: i32, edge: i32) -> Option<i64> {
+    let (left, right, top, bottom) = (x < edge, x >= w - edge, y < edge, y >= h - edge)
+    if top {
+        .Some(if left { 13 } else if right { 14 } else { 12 })
+    } else if bottom {
+        .Some(if left { 16 } else if right { 17 } else { 15 })
+    } else if left {
+        .Some(10)
+    } else if right {
+        .Some(11)
+    } else {
+        .None
+    }
+}
+
+/// Whether a place of the inside is one that moves the window.
+fn moves(window: u64, x: i32, y: i32) -> bool needs { FrameSys } {
+    if std.os.target() is .Windows {
+        if x < 0 || y < 0 || y.to_u64() >= FrameSys.get_prop(window, prop(0)[0..12]) {
+            return false
+        }
+        for i in 1..MAX_SPANS + 1 {
+            let n = FrameSys.get_prop(window, prop(i)[0..12])
+            if n == 0 {
+                return false
+            }
+            if x.to_u64() >= n >> 32 && x.to_u64() < n & 0xFFFFFFFF {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Takes the title bar away from `window`, an `HWND` of the calling thread. False when the system
+/// refuses, and always outside Windows. Doing it twice is the same as once.
+pub fn take(window: u64) -> bool needs { FrameSys } {
+    if std.os.target() is .Windows {
+        if window == 0 || FrameSys.set_subclass(window, FrameSys.proc(), SUBCLASS_ID, 0) == 0 {
+            return false
+        }
+        FrameSys.set_pos(window, 0, 0, 0, 0, 0, SWP_FRAME) != 0
+    } else {
+        false
+    }
+}
+
+/// Gives the window its title bar back.
+pub fn give_back(window: u64) needs { FrameSys } {
+    if std.os.target() is .Windows {
+        if window != 0 {
+            forget(window)
+            let _ = FrameSys.set_pos(window, 0, 0, 0, 0, 0, SWP_FRAME)
+        }
+    }
+}
+
+fn forget(window: u64) needs { FrameSys } {
+    if std.os.target() is .Windows {
+        for i in 0..MAX_SPANS + 1 {
+            let _ = FrameSys.remove_prop(window, prop(i)[0..12])
+        }
+        let _ = FrameSys.remove_subclass(window, FrameSys.proc(), SUBCLASS_ID)
+    }
+}
+
+/// Which parts of the first `height` pixels act as a title bar: they move the window, maximize it
+/// with a double click and open its menu with the right button. Each is from a pixel to another,
+/// counted from the left; the rest is for the buttons of the program, that gets its clicks. Those
+/// after the first `MAX_SPANS` are left out.
+pub fn caption(window: u64, height: i32, spans: [(i32, i32)]) needs { FrameSys } {
+    if std.os.target() is .Windows {
+        if window == 0 {
+            return
+        }
+        put(window, 0, std.num.max(height, 0).to_u64())
+        let slot: u64 = 1
+        for one in spans {
+            let left = std.num.max(one.0, 0)
+            if one.1 > left && slot <= MAX_SPANS {
+                put(window, slot, (left.to_u64() << 32) | one.1.to_u64())
+                slot += 1
+            }
+        }
+        for i in slot..MAX_SPANS + 1 {
+            put(window, i, 0)
+        }
+    }
+}
+
+fn put(window: u64, slot: u64, value: u64) needs { FrameSys } {
+    if std.os.target() is .Windows {
+        let _ = if value == 0 { FrameSys.remove_prop(window, prop(slot)[0..12]) } else { FrameSys.set_prop(window, prop(slot)[0..12], value).to_u64() }
+    }
+}
+
+/// Sends the window to the task bar.
+pub fn minimize(window: u64) needs { FrameSys } {
+    if std.os.target() is .Windows {
+        if window != 0 {
+            let _ = FrameSys.show(window, SW_MINIMIZE)
+        }
+    }
+}
+
+/// Maximizes the window, or puts it back as it was.
+pub fn toggle_maximized(window: u64) needs { FrameSys } {
+    if std.os.target() is .Windows {
+        if window != 0 {
+            let _ = FrameSys.show(window, if FrameSys.zoomed(window) != 0 { SW_RESTORE } else { SW_MAXIMIZE })
+        }
+    }
+}
+
+pub fn is_maximized(window: u64) -> bool needs { FrameSys } {
+    if std.os.target() is .Windows { window != 0 && FrameSys.zoomed(window) != 0 } else { false }
+}
