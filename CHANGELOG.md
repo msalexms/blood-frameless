@@ -2,7 +2,9 @@
 
 ## 0.2.1
 
-For Blood 0.0.23. It does the same as 0.2.0, which is the one for Blood 0.0.19.
+For Blood 0.0.23. The one for Blood 0.0.19 is 0.2.0.
+
+- Fixed: on Linux, `give_back` sometimes left the window without its title bar.
 
 ## 0.2.0
 

@@ -318,7 +318,8 @@ fn x_minimize(x: X) needs { FrameSys } { x_tell(x, x.atoms[CHANGE], [3]) }
 fn x_give_back(x: X) needs { FrameSys } {
     if std.os.target() is .Linux {
         if !x.gone { x_decorate(x, true) }
-        let _ = FrameSys.x_flush(x.link)
+        // Waits for an answer: a connection closed with something unread can lose what was just sent.
+        let _ = x_answer(FrameSys.x_size(x.link, FrameSys.x_ask_size(x.link, x.root), 0), 20)
         FrameSys.x_disconnect(x.link)
     }
 }
