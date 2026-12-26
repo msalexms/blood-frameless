@@ -3,6 +3,6 @@ Package {
     src: "."
     entry: "dress.main"
     deps: [
-        Dep { name: "frameless", source: .Git { url: "https://github.com/msalexms/blood-frameless", tag: "v0.2.0" }, allow_ffi: true, allow_callbacks: ["blood_frameless_proc"] }
+        Dep { name: "frameless", source: .Git { url: "https://github.com/msalexms/blood-frameless", tag: "v0.2.1" }, allow_ffi: true, allow_callbacks: ["blood_frameless_proc"] }
     ]
 }

@@ -2,7 +2,7 @@
 
 # blood-frameless
 
-[![CI](https://github.com/msalexms/blood-frameless/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/msalexms/blood-frameless/actions/workflows/test.yml) [![Release](https://img.shields.io/github/v/release/msalexms/blood-frameless?color=d3202f)](https://github.com/msalexms/blood-frameless/releases) ![Blood 0.0.19](https://img.shields.io/badge/Blood-0.0.19-d3202f) ![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-grey) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-grey)](LICENSE)
+[![CI](https://github.com/msalexms/blood-frameless/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/msalexms/blood-frameless/actions/workflows/test.yml) [![Release](https://img.shields.io/github/v/release/msalexms/blood-frameless?color=d3202f)](https://github.com/msalexms/blood-frameless/releases) ![Blood 0.0.23](https://img.shields.io/badge/Blood-0.0.23-d3202f) ![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-grey) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-grey)](LICENSE)
 
 **Windows without the title bar of the system, for [Blood](https://github.com/anomalyco/blood) programs that draw their own.**
 
@@ -19,7 +19,7 @@ The window keeps all the rest: its shadow, its edges to resize it, snapping, and
 
 ## Install
 
-Requires Blood 0.0.19. Blood is pre-alpha, so expect this library to change with it.
+Requires Blood 0.0.23. With Blood 0.0.19, use [`v0.2.0`](https://github.com/msalexms/blood-frameless/tree/v0.2.0). Blood is pre-alpha, so expect this library to change with it.
 
 In your `package.blood`:
 
@@ -27,7 +27,7 @@ In your `package.blood`:
 deps: [
     Dep {
         name: "frameless",
-        source: .Git { url: "https://github.com/msalexms/blood-frameless", tag: "v0.2.0" },
+        source: .Git { url: "https://github.com/msalexms/blood-frameless", tag: "v0.2.1" },
         allow_ffi: true,
         allow_callbacks: ["blood_frameless_proc"],
     },
