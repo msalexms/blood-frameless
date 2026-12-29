@@ -6,7 +6,9 @@
 
 **Windows without the title bar of the system, for [Blood](https://github.com/anomalyco/blood) programs that draw their own.**
 
-The window keeps all the rest: its shadow, its edges to resize it, snapping, and the animations of minimizing and maximizing. For a window made by a toolkit that doesn't offer it, such as Blood's own `ui`: all it needs is the window's `HWND` or, on Linux, its number in the X server.
+The window keeps all the rest: its shadow, its edges to resize it, snapping, and the animations of minimizing and maximizing. All it needs is the window's `HWND` or, on Linux, its number in the X server, so it is for the windows of any toolkit.
+
+Blood's own `ui` can also do it on Windows since 0.0.26, with `unified_toolbar: true` in `ui.SurfaceMode.Standard`. It draws the three buttons itself, and the top 36 points move the window. This library is for buttons that you draw, for choosing which parts move the window, and for Linux. Don't use both on the same window.
 
 ## Features
 
@@ -19,7 +21,7 @@ The window keeps all the rest: its shadow, its edges to resize it, snapping, and
 
 ## Install
 
-Requires Blood 0.0.26. With Blood 0.0.23, use [`v0.2.1`](https://github.com/msalexms/blood-frameless/tree/v0.2.1); with Blood 0.0.19, [`v0.2.0`](https://github.com/msalexms/blood-frameless/tree/v0.2.0). Blood is pre-alpha, so expect this library to change with it.
+Requires Blood 0.0.26. With Blood 0.0.23, use [`v0.2.1`](https://github.com/msalexms/blood-frameless/tree/v0.2.1); with Blood 0.0.19, [`v0.2.0`](https://github.com/msalexms/blood-frameless/tree/v0.2.0). Those two only work as a package of your workspace: Blood refuses them as a `.Git` dependency. Blood is pre-alpha, so expect this library to change with it.
 
 In your `package.blood`:
 
@@ -27,7 +29,7 @@ In your `package.blood`:
 deps: [
     Dep {
         name: "frameless",
-        source: .Git { url: "https://github.com/msalexms/blood-frameless", tag: "v0.2.2" },
+        source: .Git { url: "https://github.com/msalexms/blood-frameless", tag: "v0.2.3" },
         allow_ffi: true,
         allow_callbacks: ["blood_frameless_proc"],
     },
